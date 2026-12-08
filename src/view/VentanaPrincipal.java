@@ -1,7 +1,6 @@
 package view;
 
 import conexion.Conexion;
-import conexion.Config;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableCellRenderer;
@@ -20,7 +19,9 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class VentanaPrincipal extends javax.swing.JFrame {
 
@@ -30,10 +31,6 @@ public class VentanaPrincipal extends javax.swing.JFrame {
     private static final DateTimeFormatter FORMATO_FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter FORMATO_HORA = DateTimeFormatter.ofPattern("HH:mm");
 
-   
-    private static final int LARGO_MAXIMO = 50;
-
-   
     private static final int COL_ID = 0;
     private static final int COL_FECHA = 1;
     private static final int COL_HORA = 2;
@@ -48,7 +45,14 @@ public class VentanaPrincipal extends javax.swing.JFrame {
 
    
     private DefaultTableModel modelo;
-    private int idSeleccionado = -1; 
+    private int idSeleccionado = -1;
+
+    // Los combos muestran texto, pero en la tabla turnos se guarda el id.
+    // Estos mapas traducen el texto que se ve en el combo al id de la base.
+    // Mascota se muestra como "Rocky (Juan Perez)" porque puede haber dos
+    // mascotas con el mismo nombre que sean de distintos cuidadores.
+    private final Map<String, Integer> idsMascotas = new HashMap<>();
+    private final Map<String, Integer> idsVeterinarios = new HashMap<>();
 
     public VentanaPrincipal() {
         initComponents();       
@@ -89,6 +93,15 @@ public class VentanaPrincipal extends javax.swing.JFrame {
         spnFecha.setEditor(new JSpinner.DateEditor(spnFecha, "dd/MM/yyyy"));
         spnHora.setModel(new SpinnerDateModel());
         spnHora.setEditor(new JSpinner.DateEditor(spnHora, "HH:mm"));
+
+        // Mascota y veterinario se eligen de la lista (vienen de sus tablas).
+        // Para agregar nuevos se usa el menú Administrar.
+        cboMascota.setEditable(false);
+        cboVeterinario.setEditable(false);
+        // El cuidador no se elige: es el dueño de la mascota (mascotas.idcuidador).
+        cboCuidador.setEditable(false);
+        cboCuidador.setEnabled(false);
+        lblCuidador.setText("Cuidador (dueño de la mascota):");
 
      
         java.net.URL urlLogo = getClass().getResource("/conexion/logovet.png");
@@ -375,7 +388,7 @@ public class VentanaPrincipal extends javax.swing.JFrame {
     }//GEN-LAST:event_btnVerTodosActionPerformed
 
     private void cboMascotaActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_cboMascotaActionPerformed
-        autocompletarCuidador(); 
+        mostrarCuidadorDeMascota();
     }//GEN-LAST:event_cboMascotaActionPerformed
 
     private void btnGuardarActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnGuardarActionPerformed
@@ -426,35 +439,43 @@ public class VentanaPrincipal extends javax.swing.JFrame {
         cargarTurnos();
     }
 
-    
+    /**
+     * Carga la tabla de turnos. Como la tabla turnos solo guarda ids, se hace
+     * JOIN con mascotas, cuidadores y veterinarios para mostrar los nombres.
+     */
     private void cargarTurnos() {
         String filtroMascota = txtBuscarMascota.getText().trim();
         String filtroCuidador = txtBuscarCuidador.getText().trim();
         int filtroEstado = cboFiltroEstado.getSelectedIndex();
 
         StringBuilder sql = new StringBuilder(
-                "SELECT idturno, mascota, veterinario, cuidador, fecha, hora, estado "
-                        + "FROM turnos WHERE 1 = 1");
+                "SELECT t.idturno, m.nombre AS mascota, v.nombre AS veterinario, c.nombre AS cuidador, "
+                        + "t.fecha, t.hora, t.estado "
+                        + "FROM turnos t "
+                        + "JOIN mascotas m ON m.idmascota = t.idmascota "
+                        + "JOIN cuidadores c ON c.idcuidador = m.idcuidador "
+                        + "JOIN veterinarios v ON v.idveterinario = t.idveterinario "
+                        + "WHERE 1 = 1");
 
         List<String> parametros = new ArrayList<>();
 
         if (!filtroMascota.isEmpty()) {
-            sql.append(" AND mascota LIKE ?");
+            sql.append(" AND m.nombre LIKE ?");
             parametros.add("%" + filtroMascota + "%");
         }
         if (!filtroCuidador.isEmpty()) {
-            sql.append(" AND cuidador LIKE ?");
+            sql.append(" AND c.nombre LIKE ?");
             parametros.add("%" + filtroCuidador + "%");
         }
         if (filtroEstado == 1) {
-            sql.append(" AND estado = ?");
+            sql.append(" AND t.estado = ?");
             parametros.add(ESTADO_ACTIVO);
         } else if (filtroEstado == 2) {
-            sql.append(" AND estado = ?");
+            sql.append(" AND t.estado = ?");
             parametros.add(ESTADO_CANCELADO);
         }
 
-        sql.append(" ORDER BY fecha, hora");
+        sql.append(" ORDER BY t.fecha, t.hora");
 
         modelo.setRowCount(0);
         int activos = 0;
@@ -491,7 +512,7 @@ public class VentanaPrincipal extends javax.swing.JFrame {
             return;
         }
 
-      
+
         int total = modelo.getRowCount();
         boolean hayFiltros = !parametros.isEmpty();
         if (total == 0) {
@@ -505,71 +526,70 @@ public class VentanaPrincipal extends javax.swing.JFrame {
         }
     }
 
-    
+    /** Llena los combos de mascota y veterinario con los datos de sus tablas. */
     private void cargarOpcionesCombos() {
-        llenarCombo(cboMascota, Config.MODO_MULTITABLA
-                ? "SELECT nombre FROM mascotas ORDER BY nombre"
-                : "SELECT DISTINCT mascota FROM turnos ORDER BY mascota");
-        llenarCombo(cboCuidador, Config.MODO_MULTITABLA
-                ? "SELECT nombre FROM cuidadores ORDER BY nombre"
-                : "SELECT DISTINCT cuidador FROM turnos ORDER BY cuidador");
-        llenarCombo(cboVeterinario, Config.MODO_MULTITABLA
-                ? "SELECT nombre FROM veterinarios ORDER BY nombre"
-                : "SELECT DISTINCT veterinario FROM turnos ORDER BY veterinario");
+        llenarCombo(cboMascota, idsMascotas,
+                "SELECT m.idmascota, CONCAT(m.nombre, ' (', c.nombre, ')') "
+                        + "FROM mascotas m JOIN cuidadores c ON c.idcuidador = m.idcuidador "
+                        + "ORDER BY m.nombre, c.nombre");
+        llenarCombo(cboVeterinario, idsVeterinarios,
+                "SELECT idveterinario, nombre FROM veterinarios ORDER BY nombre");
     }
 
-    private void llenarCombo(JComboBox<String> combo, String sql) {
+    /** La consulta debe devolver dos columnas: el id y el texto a mostrar. */
+    private void llenarCombo(JComboBox<String> combo, Map<String, Integer> ids, String sql) {
         String textoActual = textoDe(combo);
         combo.removeAllItems();
+        ids.clear();
 
         try (Connection con = Conexion.getConexion();
              PreparedStatement ps = con.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                combo.addItem(rs.getString(1));
+                String texto = rs.getString(2);
+                ids.put(texto, rs.getInt(1));
+                combo.addItem(texto);
             }
         } catch (SQLException e) {
-           
-            System.err.println("No se pudieron cargar las opciones: " + e.getMessage());
+            mostrarErrorBase("No se pudieron cargar las opciones", e);
         }
 
-        combo.setSelectedItem(textoActual);
+        seleccionarEnCombo(combo, textoActual);
     }
 
-   
-    private void autocompletarCuidador() {
-        String mascota = textoDe(cboMascota);
-        if (mascota.isEmpty() || !textoDe(cboCuidador).isEmpty() || !cboMascota.isEnabled()) {
+    /** Muestra en el combo de cuidador el dueño de la mascota elegida. */
+    private void mostrarCuidadorDeMascota() {
+        cboCuidador.removeAllItems();
+        Integer idMascota = idsMascotas.get(textoDe(cboMascota));
+        if (idMascota == null) {
             return;
         }
 
-        String sql = Config.MODO_MULTITABLA
-                ? "SELECT c.nombre FROM mascotas m JOIN cuidadores c ON c.idcuidador = m.idcuidador "
-                  + "WHERE m.nombre = ? LIMIT 1"
-                : "SELECT cuidador FROM turnos WHERE mascota = ? ORDER BY idturno DESC LIMIT 1";
+        String sql = "SELECT c.nombre FROM mascotas m "
+                + "JOIN cuidadores c ON c.idcuidador = m.idcuidador WHERE m.idmascota = ?";
 
         try (Connection con = Conexion.getConexion();
              PreparedStatement ps = con.prepareStatement(sql)) {
-            ps.setString(1, mascota);
+            ps.setInt(1, idMascota);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
-                    cboCuidador.setSelectedItem(rs.getString(1));
+                    cboCuidador.addItem(rs.getString(1));
                 }
             }
         } catch (SQLException e) {
-            System.err.println("No se pudo autocompletar el cuidador: " + e.getMessage());
+            System.err.println("No se pudo obtener el cuidador: " + e.getMessage());
         }
     }
 
-   
-   
+
+
     private void prepararNuevoTurno() {
         idSeleccionado = -1;
         tblTurnos.clearSelection();
 
-        cboMascota.setSelectedItem("");
-        cboCuidador.setSelectedItem("");
-        cboVeterinario.setSelectedItem("");
+        cboMascota.setSelectedIndex(-1);
+        cboVeterinario.setSelectedIndex(-1);
+        cboCuidador.removeAllItems();
         ponerFecha(LocalDate.now());
         ponerHora(LocalTime.of(9, 0));
 
@@ -594,14 +614,14 @@ public class VentanaPrincipal extends javax.swing.JFrame {
         idSeleccionado = (int) modelo.getValueAt(fila, COL_ID);
         boolean cancelado = ESTADO_CANCELADO.equals(modelo.getValueAt(fila, COL_ESTADO));
 
-      
-        cboCuidador.setSelectedItem(modelo.getValueAt(fila, COL_CUIDADOR));
-        cboMascota.setSelectedItem(modelo.getValueAt(fila, COL_MASCOTA));
-        cboVeterinario.setSelectedItem(modelo.getValueAt(fila, COL_VETERINARIO));
+        // El combo muestra la mascota como "Nombre (Cuidador)"
+        seleccionarEnCombo(cboMascota,
+                modelo.getValueAt(fila, COL_MASCOTA) + " (" + modelo.getValueAt(fila, COL_CUIDADOR) + ")");
+        seleccionarEnCombo(cboVeterinario, (String) modelo.getValueAt(fila, COL_VETERINARIO));
         ponerFecha((LocalDate) modelo.getValueAt(fila, COL_FECHA));
         ponerHora((LocalTime) modelo.getValueAt(fila, COL_HORA));
 
-       
+
         setFormularioEditable(!cancelado);
         btnCancelarTurno.setEnabled(!cancelado);
         btnGuardar.setText("Guardar cambios");
@@ -617,22 +637,22 @@ public class VentanaPrincipal extends javax.swing.JFrame {
 
     private void setFormularioEditable(boolean editable) {
         cboMascota.setEnabled(editable);
-        cboCuidador.setEnabled(editable);
         cboVeterinario.setEnabled(editable);
         spnFecha.setEnabled(editable);
         spnHora.setEnabled(editable);
         btnGuardar.setEnabled(editable);
     }
 
-  
+
     private void guardarTurno() {
         if (!validarCampos()) {
             return;
         }
 
         String mascota = textoDe(cboMascota);
-        String cuidador = textoDe(cboCuidador);
         String veterinario = textoDe(cboVeterinario);
+        int idMascota = idsMascotas.get(mascota);
+        int idVeterinario = idsVeterinarios.get(veterinario);
         LocalDate fecha = leerFecha();
         LocalTime hora = leerHora();
         boolean esNuevo = idSeleccionado == -1;
@@ -647,37 +667,36 @@ public class VentanaPrincipal extends javax.swing.JFrame {
             }
         }
 
-        String conflicto = buscarConflictoHorario(idSeleccionado, mascota, veterinario, fecha, hora);
+        String conflicto = buscarConflictoHorario(idSeleccionado, idMascota, mascota,
+                idVeterinario, veterinario, fecha, hora);
         if (conflicto != null) {
             JOptionPane.showMessageDialog(this, conflicto, "Horario ocupado", JOptionPane.ERROR_MESSAGE);
             return;
         }
 
         boolean guardado = esNuevo
-                ? insertarTurno(mascota, cuidador, veterinario, fecha, hora)
-                : actualizarTurno(idSeleccionado, mascota, cuidador, veterinario, fecha, hora);
+                ? insertarTurno(idMascota, mascota, idVeterinario, veterinario, fecha, hora)
+                : actualizarTurno(idSeleccionado, idMascota, idVeterinario, fecha, hora);
 
         if (guardado) {
-            cargarOpcionesCombos();
             cargarTurnos();
             prepararNuevoTurno();
         }
     }
 
-    private boolean insertarTurno(String mascota, String cuidador, String veterinario,
+    private boolean insertarTurno(int idMascota, String mascota, int idVeterinario, String veterinario,
                                   LocalDate fecha, LocalTime hora) {
-        String sql = "INSERT INTO turnos (mascota, veterinario, cuidador, fecha, hora, estado) "
-                + "VALUES (?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO turnos (idmascota, idveterinario, fecha, hora, estado) "
+                + "VALUES (?, ?, ?, ?, ?)";
 
         try (Connection con = Conexion.getConexion();
              PreparedStatement ps = con.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
 
-            ps.setString(1, mascota);
-            ps.setString(2, veterinario);
-            ps.setString(3, cuidador);
-            ps.setObject(4, fecha);
-            ps.setObject(5, hora);
-            ps.setString(6, ESTADO_ACTIVO);
+            ps.setInt(1, idMascota);
+            ps.setInt(2, idVeterinario);
+            ps.setObject(3, fecha);
+            ps.setObject(4, hora);
+            ps.setString(5, ESTADO_ACTIVO);
             ps.executeUpdate();
 
             String numero = "";
@@ -699,22 +718,21 @@ public class VentanaPrincipal extends javax.swing.JFrame {
         }
     }
 
-    private boolean actualizarTurno(int idTurno, String mascota, String cuidador, String veterinario,
+    private boolean actualizarTurno(int idTurno, int idMascota, int idVeterinario,
                                     LocalDate fecha, LocalTime hora) {
-       
-        String sql = "UPDATE turnos SET mascota=?, veterinario=?, cuidador=?, fecha=?, hora=? "
+
+        String sql = "UPDATE turnos SET idmascota=?, idveterinario=?, fecha=?, hora=? "
                 + "WHERE idturno=? AND estado <> ?";
 
         try (Connection con = Conexion.getConexion();
              PreparedStatement ps = con.prepareStatement(sql)) {
 
-            ps.setString(1, mascota);
-            ps.setString(2, veterinario);
-            ps.setString(3, cuidador);
-            ps.setObject(4, fecha);
-            ps.setObject(5, hora);
-            ps.setInt(6, idTurno);
-            ps.setString(7, ESTADO_CANCELADO);
+            ps.setInt(1, idMascota);
+            ps.setInt(2, idVeterinario);
+            ps.setObject(3, fecha);
+            ps.setObject(4, hora);
+            ps.setInt(5, idTurno);
+            ps.setString(6, ESTADO_CANCELADO);
 
             if (ps.executeUpdate() > 0) {
                 JOptionPane.showMessageDialog(this, "Turno N° " + idTurno + " modificado correctamente.",
@@ -733,7 +751,7 @@ public class VentanaPrincipal extends javax.swing.JFrame {
         }
     }
 
-    
+
     private void cancelarTurno() {
         if (idSeleccionado == -1) {
             JOptionPane.showMessageDialog(this, "Seleccioná un turno de la tabla para cancelarlo.",
@@ -749,7 +767,7 @@ public class VentanaPrincipal extends javax.swing.JFrame {
             return;
         }
 
-       
+
         String sql = "UPDATE turnos SET estado = ? WHERE idturno = ? AND estado <> ?";
 
         try (Connection con = Conexion.getConexion();
@@ -775,13 +793,17 @@ public class VentanaPrincipal extends javax.swing.JFrame {
         }
     }
 
-   
-    private String buscarConflictoHorario(int idExcluido, String mascota, String veterinario,
+    /**
+     * Devuelve un mensaje si la mascota o el veterinario ya tienen otro turno
+     * activo en la misma fecha y hora, o null si el horario está libre.
+     */
+    private String buscarConflictoHorario(int idExcluido, int idMascota, String mascota,
+                                          int idVeterinario, String veterinario,
                                           LocalDate fecha, LocalTime hora) {
 
-        String sql = "SELECT idturno, mascota, veterinario FROM turnos "
+        String sql = "SELECT idturno, idveterinario FROM turnos "
                 + "WHERE idturno <> ? AND fecha = ? AND hora = ? AND estado <> ? "
-                + "AND (mascota = ? OR veterinario = ?)";
+                + "AND (idmascota = ? OR idveterinario = ?)";
 
         String cuando = "el " + fecha.format(FORMATO_FECHA) + " a las " + hora.format(FORMATO_HORA);
 
@@ -792,14 +814,14 @@ public class VentanaPrincipal extends javax.swing.JFrame {
             ps.setObject(2, fecha);
             ps.setObject(3, hora);
             ps.setString(4, ESTADO_CANCELADO);
-            ps.setString(5, mascota);
-            ps.setString(6, veterinario);
+            ps.setInt(5, idMascota);
+            ps.setInt(6, idVeterinario);
 
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     int otroTurno = rs.getInt("idturno");
-                   
-                    if (veterinario.equalsIgnoreCase(rs.getString("veterinario"))) {
+
+                    if (rs.getInt("idveterinario") == idVeterinario) {
                         return "El veterinario \"" + veterinario + "\" ya tiene otro turno (N° " + otroTurno
                                 + ") " + cuando + ".";
                     }
@@ -811,17 +833,22 @@ public class VentanaPrincipal extends javax.swing.JFrame {
             mostrarErrorBase("Error al verificar el horario", e);
             return "No se pudo verificar si el horario está libre."; // bloquea el guardado
         }
-        return null; 
+        return null;
     }
 
     private boolean validarCampos() {
-        if (!validarTexto(cboMascota, "La mascota")
-                || !validarTexto(cboCuidador, "El cuidador")
-                || !validarTexto(cboVeterinario, "El veterinario")) {
+        if (!idsMascotas.containsKey(textoDe(cboMascota))) {
+            advertir("Elegí una mascota de la lista.\n"
+                    + "Si no está, cargala desde el menú Administrar > Mascotas.", cboMascota);
+            return false;
+        }
+        if (!idsVeterinarios.containsKey(textoDe(cboVeterinario))) {
+            advertir("Elegí un veterinario de la lista.\n"
+                    + "Si no está, cargalo desde el menú Administrar > Veterinarios.", cboVeterinario);
             return false;
         }
 
-       
+
         try {
             spnFecha.commitEdit();
         } catch (ParseException e) {
@@ -837,42 +864,34 @@ public class VentanaPrincipal extends javax.swing.JFrame {
         return true;
     }
 
-    private boolean validarTexto(JComboBox<String> combo, String nombreCampo) {
-        String texto = textoDe(combo);
-        if (texto.isEmpty()) {
-            advertir(nombreCampo + " es obligatorio/a.", combo);
-            return false;
-        }
-        if (texto.length() > LARGO_MAXIMO) {
-            advertir(nombreCampo + " puede tener como máximo " + LARGO_MAXIMO + " caracteres.", combo);
-            return false;
-        }
-        return true;
-    }
-
     private void advertir(String mensaje, JComponent campo) {
         JOptionPane.showMessageDialog(this, mensaje, "Dato inválido", JOptionPane.WARNING_MESSAGE);
         campo.requestFocusInWindow();
     }
 
-   
-
+    /** Abre la ventana para dar de alta, modificar o eliminar mascotas, cuidadores o veterinarios. */
     private void abrirAdministracion(String entidad) {
-        if (!Config.MODO_MULTITABLA) {
-            JOptionPane.showMessageDialog(this,
-                    "La administración de " + entidad.toLowerCase() + " estará disponible en la entrega final.\n"
-                            + "Por ahora el sistema trabaja con una sola tabla de turnos.",
-                    "Próximamente", JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-        new VentanaABM(this, entidad).setVisible(true); 
+        new VentanaABM(this, entidad).setVisible(true); // es modal: sigue cuando se cierra
+        // Al volver, se recargan los combos y la tabla por si se cambió algún nombre
         cargarOpcionesCombos();
+        cargarTurnos();
+        prepararNuevoTurno();
     }
 
-  
+    /** Elige en el combo el ítem con ese texto, o deja el combo vacío si no está. */
+    private void seleccionarEnCombo(JComboBox<String> combo, String texto) {
+        combo.setSelectedIndex(-1);
+        for (int i = 0; i < combo.getItemCount(); i++) {
+            if (combo.getItemAt(i).equals(texto)) {
+                combo.setSelectedIndex(i);
+                return;
+            }
+        }
+    }
+
     private String textoDe(JComboBox<String> combo) {
-        Object item = combo.getEditor().getItem();
-        return item == null ? "" : item.toString().trim();
+        Object item = combo.getSelectedItem();
+        return item == null ? "" : item.toString();
     }
 
     private LocalDate leerFecha() {
